@@ -1,4 +1,5 @@
 #pragma once
+#include <ScrollGrid.h>
 #include <WeaselIPCData.h>
 #include <functional>
 #include <memory>
@@ -44,6 +45,8 @@ class UI {
   void UpdateInputPosition(RECT const& rc);
   // 更新界面显示内容
   void Update(Context const& ctx, Status const& status);
+  // 卷轴模式：按界面字体排布展开的候选，供键盘导航使用
+  bool BuildScrollGrid(Context const& ctx, ScrollGrid& grid);
   Context& ctx() { return ctx_; }
   Status& status() { return status_; }
   UIStyle& style() { return style_; }

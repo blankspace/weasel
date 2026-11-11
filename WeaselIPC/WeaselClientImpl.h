@@ -23,6 +23,9 @@ class ClientImpl {
   bool SelectCandidateOnCurrentPage(size_t index);
   bool HighlightCandidateOnCurrentPage(size_t index);
   bool ChangePage(bool backward);
+  bool ExpandCandidates(size_t count);
+  bool HighlightCandidate(size_t index);
+  bool SelectCandidate(size_t index);
   void UpdateInputPosition(RECT const& rc);
   void FocusIn();
   void FocusOut();

@@ -64,6 +64,9 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   }
 
   weasel::UIStyle& style();
+  bool BuildScrollGrid(const weasel::Context& ctx, weasel::ScrollGrid& grid) {
+    return _ui && _ui->BuildScrollGrid(ctx, grid);
+  }
 
  private:
   // void _UpdateOwner();

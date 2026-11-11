@@ -6,7 +6,8 @@
 
 namespace weasel {
 
-const int MAX_CANDIDATES_COUNT = 100;
+// expanded (scroll mode) lists are the longest the panel lays out
+const int MAX_CANDIDATES_COUNT = SCROLL_MAX_CANDIDATES;
 const int STATUS_ICON_SIZE = GetSystemMetrics(SM_CXICON);
 
 #define IS_FULLSCREENLAYOUT(style)                               \
@@ -49,6 +50,13 @@ class Layout {
   virtual CRect& GetAuxBeforeRect() = 0;
   virtual CRect& GetAuxHiliteRect() = 0;
   virtual CRect& GetAuxAfterRect() = 0;
+  // index into the context labels of candidate `id`'s label, -1 for none
+  virtual int GetCandidateLabelIndex(int id) const { return id; }
+  // scroll mode: separators between the rows of the expanded grid, and the
+  // button (with the divider before it) that expands the single row
+  virtual const std::vector<CRect>* GetRowSeparators() const { return nullptr; }
+  virtual CRect GetExpandButtonRect() const { return CRect(); }
+  virtual CRect GetExpandDividerRect() const { return CRect(); }
 
   int offsetX = 0;
   int offsetY = 0;

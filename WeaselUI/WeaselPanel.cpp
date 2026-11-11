@@ -1,6 +1,7 @@
 #include "WeaselPanel.h"
 #include "FullScreenLayout.h"
 #include "HorizontalLayout.h"
+#include "ScrollLayout.h"
 #include "VHorizontalLayout.h"
 #include "VerticalLayout.h"
 #include <filesystem>
@@ -243,6 +244,17 @@ void WeaselPanel::_ResizeWindow() {
 }
 
 void WeaselPanel::_CreateLayout() {
+  if (!m_ctx.cinfo.expanded)
+    m_scrollTop = 0;
+  // scroll mode lays out the single row like the grid it expands into
+  if (m_ctx.cinfo.expanded ||
+      (m_style.scroll_mode &&
+       m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL &&
+       !m_ctx.cinfo.empty())) {
+    m_layout = std::make_unique<ScrollLayout>(m_style, m_ctx, m_status, m_pD2D,
+                                              m_scrollTop);
+    return;
+  }
   the<Layout> layout;
   if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT ||
       m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT_FULLSCREEN) {
@@ -264,6 +276,18 @@ void WeaselPanel::_CreateLayout() {
         m_style, m_ctx, m_status, m_inputPos, std::move(layout), m_pD2D);
   }
   m_layout = std::move(layout);
+}
+
+bool WeaselPanel::BuildScrollGrid(const Context& ctx, ScrollGrid& grid) {
+  grid.Clear();
+  if (!m_pD2D || !m_pD2D->pTextFormat)
+    return false;
+  int scroll_top = 0;
+  // measures the candidates in its constructor; heap: it holds rect arrays
+  auto layout = std::make_unique<ScrollLayout>(m_style, ctx, m_status, m_pD2D,
+                                               scroll_top);
+  grid = layout->grid();
+  return !grid.empty();
 }
 
 void WeaselPanel::_UpdateHideCandidates() {
@@ -456,6 +480,7 @@ void WeaselPanel::DoPaint() {
       _DrawPreedit(m_ctx.aux, false);
     }
     if (m_candidateCount) {
+      _DrawScrollChrome();
       _DrawCandidates();
     }
     if (m_layout->ShouldDisplayStatusIcon()) {
@@ -599,6 +624,57 @@ bool WeaselPanel::_DrawPreedit(const Text& text, bool isPreedit) {
   return drawn;
 }
 
+// Scroll mode: the grid's row separators, and the single row's expand button,
+// a chevron after a divider. Drawn under the candidates, so a highlight
+// reaching over a separator covers it.
+void WeaselPanel::_DrawScrollChrome() {
+  // hairlines in a faint shade of the candidate text
+  const uint32_t line_color =
+      (m_style.candidate_text_color & 0x00ffffff) | 0x24000000;
+  const auto fill = [&](const CRect& rc) {
+    m_pD2D->dc->FillRectangle(D2D1::RectF((float)rc.left, (float)rc.top,
+                                          (float)rc.right, (float)rc.bottom),
+                              m_pD2D->m_pBrush.Get());
+  };
+  m_pD2D->SetBrushColor(line_color);
+  if (const auto* separators = m_layout->GetRowSeparators()) {
+    for (const CRect& rc : *separators)
+      fill(rc);
+  }
+  const CRect divider = m_layout->GetExpandDividerRect();
+  if (!divider.IsRectEmpty())
+    fill(divider);
+  const CRect button = m_layout->GetExpandButtonRect();
+  if (button.IsRectEmpty() || COLORTRANSPARENT(m_style.label_text_color))
+    return;
+  const float size = (float)button.Height();
+  const float cx = (button.left + button.right) / 2.0f;
+  const float cy = (button.top + button.bottom) / 2.0f;
+  // ⌄ expands the single row, ⌃ collapses the grid
+  const float half_width = size / 4.0f;
+  const float half_height = (m_ctx.cinfo.expanded ? -size : size) / 8.0f;
+  ComPtr<ID2D1PathGeometry> chevron;
+  ComPtr<ID2D1GeometrySink> sink;
+  ComPtr<ID2D1StrokeStyle> stroke;
+  if (FAILED(m_pD2D->d2Factory->CreatePathGeometry(chevron.GetAddressOf())) ||
+      FAILED(chevron->Open(sink.GetAddressOf())))
+    return;
+  sink->BeginFigure(D2D1::Point2F(cx - half_width, cy - half_height),
+                    D2D1_FIGURE_BEGIN_HOLLOW);
+  sink->AddLine(D2D1::Point2F(cx, cy + half_height));
+  sink->AddLine(D2D1::Point2F(cx + half_width, cy - half_height));
+  sink->EndFigure(D2D1_FIGURE_END_OPEN);
+  if (FAILED(sink->Close()))
+    return;
+  m_pD2D->d2Factory->CreateStrokeStyle(
+      D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                  D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+      nullptr, 0, stroke.GetAddressOf());
+  m_pD2D->SetBrushColor(m_style.label_text_color);
+  m_pD2D->dc->DrawGeometry(chevron.Get(), m_pD2D->m_pBrush.Get(),
+                           (std::max)(1.0f, size / 12.0f), stroke.Get());
+}
+
 CRect WeaselPanel::_GetInflatedCandRect(int i) {
   CRect rc;
   if (!m_layout || i < 0 || i >= m_candidateCount ||
@@ -607,6 +683,9 @@ CRect WeaselPanel::_GetInflatedCandRect(int i) {
     return rc;
   }
   rc = m_layout->GetCandidateRect(i);
+  // candidates scrolled out of view in scroll mode
+  if (rc.IsRectNull())
+    return rc;
   if (m_istorepos)
     rc.OffsetRect(0, m_offsetys[i]);
   const auto padx = DPI_SCALE(m_style.hilite_padding_x);
@@ -639,7 +718,7 @@ bool WeaselPanel::_DrawCandidates() {
                    back_color, shadow_color, border_color, roundInfo);
   };
   for (auto i = 0; i < m_candidateCount; i++) {
-    if (i == m_hoverIndex)
+    if (i == m_hoverIndex || m_layout->GetCandidateRect(i).IsRectNull())
       continue;
     bool hilited = (i == highlighted);
     int shadow_color = hilited ? m_style.hilited_candidate_shadow_color
@@ -668,6 +747,8 @@ bool WeaselPanel::_DrawCandidates() {
     _TextOut(rc, text, text.length(), color, textFormat);
   };
   for (auto i = 0; i < m_candidateCount; i++) {
+    if (m_layout->GetCandidateRect(i).IsRectNull())
+      continue;
     bool hilited = (i == highlighted);
     int label_text_color =
         hilited ? m_style.hilited_label_text_color : m_style.label_text_color;
@@ -680,9 +761,10 @@ bool WeaselPanel::_DrawCandidates() {
     int border_color = hilited ? m_style.hilited_candidate_border_color
                                : m_style.candidate_border_color;
     hilitefunc(i, back_color, 0, border_color, m_style.border);
-    if (i >= 0 && i < (int)labels.size()) {
+    const int label_index = m_layout->GetCandidateLabelIndex(i);
+    if (label_index >= 0 && label_index < (int)labels.size()) {
       auto rc = m_layout->GetCandidateLabelRect(i);
-      auto label = FormatCandidateLabel(labels[i].str,
+      auto label = FormatCandidateLabel(labels[label_index].str,
                                         m_style.label_text_format.c_str());
       if (!COLORTRANSPARENT(label_text_color) && !rc.IsRectNull() &&
           !label.empty() && labeltxtFormat.Get()) {
@@ -773,6 +855,16 @@ void WeaselPanel::_TextOut(CRect& rc,
   } else {
     pTextLayout->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
     pTextLayout->SetFlowDirection(DWRITE_FLOW_DIRECTION_TOP_TO_BOTTOM);
+  }
+  // scroll mode clips candidates wider than the whole grid to their cell
+  if (m_ctx.cinfo.expanded) {
+    ComPtr<IDWriteInlineObject> ellipsis;
+    if (SUCCEEDED(m_pD2D->m_pWriteFactory->CreateEllipsisTrimmingSign(
+            pTextFormat.Get(), ellipsis.GetAddressOf()))) {
+      DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+      pTextLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+      pTextLayout->SetTrimming(&trimming, ellipsis.Get());
+    }
   }
   float offsetx = (float)rc.left;
   float offsety = (float)rc.top;
@@ -870,6 +962,7 @@ void WeaselPanel::_Reposition(bool adj) {
     x = rcWorkArea.right;
   if (x < rcWorkArea.left)
     x = rcWorkArea.left;
+  // below the caret, or above it when that does not fit
   if (y > rcWorkArea.bottom || m_sticky) {
     if (!m_sticky)
       m_sticky = true;
@@ -885,6 +978,10 @@ void WeaselPanel::_Reposition(bool adj) {
                ? m_layout->offsetY
                : (m_layout->offsetY / 2);
   }
+  // always on screen, also when the caret is not (scrolled out of view, off
+  // the bottom of the screen); a panel taller than the work area keeps its top
+  if (y > rcWorkArea.bottom)
+    y = rcWorkArea.bottom;
   if (y < rcWorkArea.top)
     y = rcWorkArea.top;
   m_inputPos.bottom = y;
@@ -1139,6 +1236,18 @@ LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
             m_uiCallback(NULL, NULL, &nextPage, NULL);
           return 0;
         }
+      }
+    }
+    // scroll mode: the toggle button pages forward on the single row, which
+    // expands it, and back in the grid, which collapses it
+    CRect expand = m_layout->GetExpandButtonRect();
+    if (!expand.IsRectEmpty()) {
+      expand.InflateRect(padx, pady);
+      if (expand.PtInRect(point)) {
+        bool nextPage = !m_ctx.cinfo.expanded;
+        if (m_uiCallback)
+          m_uiCallback(NULL, NULL, &nextPage, NULL);
+        return 0;
       }
     }
     // select by click relative actions

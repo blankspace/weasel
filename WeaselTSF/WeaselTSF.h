@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Globals.h"
+#include <ScrollGrid.h>
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
+#include <set>
 
 class CCandidateList;
 class CLangBarItemButton;
@@ -162,6 +164,30 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _SelectCandidateOnCurrentPage(const size_t index);
   void _HandleMouseHoverEvent(const size_t index);
   void _HandleMousePageEvent(bool* const nextPage, bool* const scrollNextPage);
+
+  /* Scroll mode (expanded candidate grid), ScrollMode.cpp */
+  bool _HandleScrollKey(const weasel::KeyEvent& ke);
+  bool _ScrollKeyDown(const weasel::KeyEvent& ke);
+  bool _ScrollAvailable();
+  void _ScrollExpand(bool step_down);
+  void _ScrollCollapse();
+  void _ScrollMoveRows(int delta, bool collapse_above_top);
+  void _ScrollMoveBy(int delta);
+  void _ScrollSelect(size_t index);
+  void _ScrollHighlight(size_t index);
+  void _ScrollFetchMore();
+  void _ScrollReadResponse();
+  void _ScrollEnsureResponse();
+  void _ScrollSetContext(const weasel::Context& ctx);
+  const weasel::ScrollGrid& _ScrollGrid();
+  // candidates of the latest server response, the grid laid out from them
+  weasel::Context _scrollCtx;
+  weasel::ScrollGrid _scrollGrid;
+  bool _scrollGridValid = false;
+  // keys whose press browsed the grid; their release is swallowed too
+  std::set<UINT> _scrollKeys;
+  // whether a request answered since the scroll key or wheel event began
+  bool _scrollResponded = false;
   /* TSF Related */
   BOOL _InitThreadMgrEventSink();
   void _UninitThreadMgrEventSink();

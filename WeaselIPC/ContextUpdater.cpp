@@ -82,6 +82,7 @@ void ContextUpdater::_StoreCand(Deserializer::KeyType k,
     lalel.str = unescape_string(lalel.str);
   for (auto& comment : cinfo.comments)
     comment.str = unescape_string(comment.str);
+  cinfo.select_keys = unescape_string(cinfo.select_keys);
 }
 
 // StatusUpdater

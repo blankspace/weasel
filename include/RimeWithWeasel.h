@@ -23,13 +23,22 @@ typedef std::map<std::string, AppOptions, CaseInsensitiveCompare>
     AppOptionsByAppName;
 
 struct SessionStatus {
-  SessionStatus() : style(weasel::UIStyle()), __synced(false), session_id(0) {
+  SessionStatus()
+      : style(weasel::UIStyle()),
+        __synced(false),
+        session_id(0),
+        scroll_count(0) {
     RIME_STRUCT(RimeStatus, status);
   }
   weasel::UIStyle style;
   RimeStatus status;
   bool __synced;
   RimeSessionId session_id;
+  // number of candidates to send in expanded (scroll) mode, 0 = collapsed
+  size_t scroll_count;
+  // the schema's paging keys, as KeyEvent values
+  std::vector<unsigned int> scroll_page_up_keys;
+  std::vector<unsigned int> scroll_page_down_keys;
 };
 typedef std::map<DWORD, SessionStatus> SessionStatusMap;
 typedef DWORD WeaselSessionId;
@@ -59,6 +68,15 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
                                                WeaselSessionId ipc_id,
                                                EatLine eat);
   virtual bool ChangePage(bool backward, WeaselSessionId ipc_id, EatLine eat);
+  virtual bool ExpandCandidates(size_t count,
+                                WeaselSessionId ipc_id,
+                                EatLine eat);
+  virtual bool HighlightCandidate(size_t index,
+                                  WeaselSessionId ipc_id,
+                                  EatLine eat);
+  virtual bool SelectCandidate(size_t index,
+                               WeaselSessionId ipc_id,
+                               EatLine eat);
   virtual void FocusIn(DWORD param, WeaselSessionId ipc_id);
   virtual void FocusOut(DWORD param, WeaselSessionId ipc_id);
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
@@ -82,7 +100,24 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   bool _ShowMessage(weasel::Context& ctx, weasel::Status& status);
   bool _Respond(WeaselSessionId ipc_id, EatLine eat);
   void _ReadClientInfo(WeaselSessionId ipc_id, LPWSTR buffer);
-  void _GetCandidateInfo(weasel::CandidateInfo& cinfo, RimeContext& ctx);
+  void _GetCandidateInfo(weasel::CandidateInfo& cinfo,
+                         RimeContext& ctx,
+                         RimeSessionId session_id,
+                         size_t scroll_count);
+  void _ResetScroll(WeaselSessionId ipc_id);
+  void _LoadScrollPageKeys(RimeConfig* config, SessionStatus& session_status);
+  struct ScrollSnapshot {
+    bool valid = false;  // scroll mode on and a menu shown
+    int page_no = -1;
+    std::string input;
+  };
+  static bool _ScrollEnabled(const weasel::UIStyle& style);
+  static size_t _ScrollExpandCount(const weasel::UIStyle& style);
+  static bool _IsScrollKeyPress(const weasel::KeyEvent& keyEvent);
+  ScrollSnapshot _ScrollSnapshot(WeaselSessionId ipc_id);
+  void _ScrollAfterKey(WeaselSessionId ipc_id,
+                       const ScrollSnapshot& before,
+                       bool handled);
   void _GetStatus(weasel::Status& stat,
                   WeaselSessionId ipc_id,
                   weasel::Context& ctx);

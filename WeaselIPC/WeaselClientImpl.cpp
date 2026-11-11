@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselClientImpl.h"
 #include <StringAlgorithm.hpp>
 
@@ -93,6 +93,30 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
     return false;
   LRESULT ret = _SendMessage(WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
                              index, session_id);
+  return ret != 0;
+}
+
+bool ClientImpl::ExpandCandidates(size_t count) {
+  if (!_Active())
+    return false;
+  LRESULT ret =
+      _SendMessage(WEASEL_IPC_EXPAND_CANDIDATES, (DWORD)count, session_id);
+  return ret != 0;
+}
+
+bool ClientImpl::HighlightCandidate(size_t index) {
+  if (!_Active())
+    return false;
+  LRESULT ret =
+      _SendMessage(WEASEL_IPC_HIGHLIGHT_CANDIDATE, (DWORD)index, session_id);
+  return ret != 0;
+}
+
+bool ClientImpl::SelectCandidate(size_t index) {
+  if (!_Active())
+    return false;
+  LRESULT ret =
+      _SendMessage(WEASEL_IPC_SELECT_CANDIDATE, (DWORD)index, session_id);
   return ret != 0;
 }
 
@@ -238,6 +262,18 @@ bool Client::SelectCandidateOnCurrentPage(size_t index) {
 
 bool Client::HighlightCandidateOnCurrentPage(size_t index) {
   return m_pImpl->HighlightCandidateOnCurrentPage(index);
+}
+
+bool Client::ExpandCandidates(size_t count) {
+  return m_pImpl->ExpandCandidates(count);
+}
+
+bool Client::HighlightCandidate(size_t index) {
+  return m_pImpl->HighlightCandidate(index);
+}
+
+bool Client::SelectCandidate(size_t index) {
+  return m_pImpl->SelectCandidate(index);
 }
 
 bool Client::ChangePage(bool backward) {

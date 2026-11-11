@@ -32,6 +32,9 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_CHANGE_PAGE,
+  WEASEL_IPC_EXPAND_CANDIDATES,
+  WEASEL_IPC_HIGHLIGHT_CANDIDATE,
+  WEASEL_IPC_SELECT_CANDIDATE,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -76,6 +79,15 @@ struct RequestHandler {
     return false;
   }
   virtual bool ChangePage(bool backward, DWORD session_id, EatLine eat) {
+    return false;
+  }
+  virtual bool ExpandCandidates(size_t count, DWORD session_id, EatLine eat) {
+    return false;
+  }
+  virtual bool HighlightCandidate(size_t index, DWORD session_id, EatLine eat) {
+    return false;
+  }
+  virtual bool SelectCandidate(size_t index, DWORD session_id, EatLine eat) {
     return false;
   }
   virtual void FocusIn(DWORD param, DWORD session_id) {}
@@ -136,6 +148,12 @@ class Client {
   bool HighlightCandidateOnCurrentPage(size_t index);
   // 翻页，backward = true 向前翻，false向后翻
   bool ChangePage(bool backward);
+  // 展开候选(count为请求的候选数, 0为收起)
+  bool ExpandCandidates(size_t count);
+  // 高亮全局编号为index的候选
+  bool HighlightCandidate(size_t index);
+  // 选择全局编号为index的候选
+  bool SelectCandidate(size_t index);
   // 更新输入位置
   void UpdateInputPosition(RECT const& rc);
   // 输入窗口获得焦点

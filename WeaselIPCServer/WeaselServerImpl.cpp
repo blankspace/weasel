@@ -374,6 +374,45 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+DWORD ServerImpl::OnExpandCandidates(WEASEL_IPC_COMMAND uMsg,
+                                     DWORD wParam,
+                                     DWORD lParam) {
+  if (m_pRequestHandler) {
+    auto eat = [this](std::wstring& msg) -> bool {
+      *channel << msg;
+      return true;
+    };
+    m_pRequestHandler->ExpandCandidates(wParam, lParam, eat);
+  }
+  return 0;
+}
+
+DWORD ServerImpl::OnHighlightCandidate(WEASEL_IPC_COMMAND uMsg,
+                                       DWORD wParam,
+                                       DWORD lParam) {
+  if (m_pRequestHandler) {
+    auto eat = [this](std::wstring& msg) -> bool {
+      *channel << msg;
+      return true;
+    };
+    m_pRequestHandler->HighlightCandidate(wParam, lParam, eat);
+  }
+  return 0;
+}
+
+DWORD ServerImpl::OnSelectCandidate(WEASEL_IPC_COMMAND uMsg,
+                                    DWORD wParam,
+                                    DWORD lParam) {
+  if (m_pRequestHandler) {
+    auto eat = [this](std::wstring& msg) -> bool {
+      *channel << msg;
+      return true;
+    };
+    m_pRequestHandler->SelectCandidate(wParam, lParam, eat);
+  }
+  return 0;
+}
+
 #define MAP_PIPE_MSG_HANDLE(__msg, __wParam, __lParam) \
   {                                                    \
     auto lParam = __lParam;                            \
@@ -412,6 +451,9 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
                   OnHighlightCandidateOnCurrentPage);
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
+  PIPE_MSG_HANDLE(WEASEL_IPC_EXPAND_CANDIDATES, OnExpandCandidates);
+  PIPE_MSG_HANDLE(WEASEL_IPC_HIGHLIGHT_CANDIDATE, OnHighlightCandidate);
+  PIPE_MSG_HANDLE(WEASEL_IPC_SELECT_CANDIDATE, OnSelectCandidate);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
 

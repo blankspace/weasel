@@ -395,6 +395,12 @@ void WeaselTSF::_DeleteCandidateList() {
 }
 
 void WeaselTSF::_SelectCandidateOnCurrentPage(size_t index) {
+  // scroll mode: global index, and the response already carries the commit
+  if (_scrollCtx.cinfo.expanded) {
+    _ScrollSelect(index);
+    _UpdateComposition(_pEditSessionContext);
+    return;
+  }
   m_client.SelectCandidateOnCurrentPage(index);
   // simulate a VK_SELECT presskey to get data back and DoEditSession
   // the simulated keycode must be the one make TranslateKeycode Non-Zero return
@@ -411,7 +417,11 @@ void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
                                       bool* const scrollNextPage) {
   // from scrolling event
   if (scrollNextPage) {
-    if (_cand->style().paging_on_scroll)
+    if (_scrollCtx.cinfo.expanded) {
+      _scrollResponded = false;
+      _ScrollMoveRows(*scrollNextPage ? 1 : -1, false);
+      _ScrollEnsureResponse();
+    } else if (_cand->style().paging_on_scroll)
       m_client.ChangePage(!(*scrollNextPage));
     else {
       UINT current_select = 0, cand_count = 0;
@@ -429,6 +439,13 @@ void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
         m_client.ProcessKeyEvent(ke);
       }
     }
+  } else if (*nextPage && _ScrollAvailable() && !_scrollCtx.cinfo.expanded &&
+             !_scrollCtx.cinfo.is_last_page) {
+    // the expand button: unroll the grid, the highlight staying where it is
+    _ScrollExpand(false);
+  } else if (!*nextPage && _scrollCtx.cinfo.expanded) {
+    // the collapse button
+    _ScrollCollapse();
   } else {  // from click event
     m_client.ChangePage(!(*nextPage));
   }
@@ -440,7 +457,10 @@ void WeaselTSF::_HandleMouseHoverEvent(const size_t index) {
   _cand->GetSelection(&current_select);
 
   if (index != current_select) {
-    m_client.HighlightCandidateOnCurrentPage(index);
+    if (_scrollCtx.cinfo.expanded)
+      _ScrollHighlight(index);
+    else
+      m_client.HighlightCandidateOnCurrentPage(index);
     _UpdateComposition(_pEditSessionContext);
   }
 }
