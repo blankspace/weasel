@@ -6,6 +6,7 @@ on:
       - '*'
     tags:
       - '[0-9]+.*'
+      - 'scroll-*'
   pull_request:
   workflow_dispatch:
 
@@ -35,6 +36,8 @@ jobs:
   build:
     needs: lint
     runs-on: windows-2022
+    permissions:
+      contents: write
     env:
       boost_version: 1.84.0
       BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
@@ -145,6 +148,16 @@ jobs:
             .\xbuild.bat arm64 installer
           }
 
+      - name: Test scroll grid
+        if: matrix.variant == 'msbuild'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build\TestScrollGrid | Out-Null
+          cl /nologo /std:c++17 /EHsc /utf-8 /I include /Fobuild\TestScrollGrid\ /Febuild\TestScrollGrid\TestScrollGrid.exe test\TestScrollGrid\TestScrollGrid.cpp WeaselUI\ScrollGrid.cpp
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\TestScrollGrid\TestScrollGrid.exe
+
       - name: Test language profile helper
         if: matrix.variant == 'msbuild'
         shell: powershell
@@ -202,3 +215,13 @@ jobs:
             ./output/archives/weasel*.exe
             ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md
+
+      - name: Release (fork)
+        if: ${{ github.repository != 'rime/weasel' && startsWith(github.ref, 'refs/tags/scroll-') && matrix.variant == 'msbuild' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            ./output/archives/weasel*.exe
+            ./output/archives/debug_symbols.7z
