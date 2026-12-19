@@ -2,6 +2,7 @@
 
 #include "Layout.h"
 #include "d2d.h"
+#include <ScrollGrid.h>
 #include <WeaselUtility.h>
 
 namespace weasel {
@@ -32,6 +33,8 @@ class WeaselPanel {
   BOOL Create(HWND parent, bool preview_mode = false);
   void SetPreviewMode(bool enabled) { m_preview_mode = enabled; }
   bool GetIsReposition() { return m_istorepos; }
+  // scroll-mode grid of an expanded `ctx`, measured with this panel's fonts
+  bool BuildScrollGrid(const Context& ctx, ScrollGrid& grid);
 
   static const int AUTOREV_TIMER = 20241209;
   static const int AUTOHIDE_TIMER = 20241107;
@@ -44,6 +47,7 @@ class WeaselPanel {
   bool _DrawPreedit(const Text& text, bool isPreedit);
   bool _DrawCandidates();
   bool _ResizeWindow();
+  void _DrawScrollChrome();
   void _Reposition(bool adj = false);
   void _TextOut(CRect& rc,
                 const wstring& text,
@@ -100,6 +104,7 @@ class WeaselPanel {
   int m_offsety_aux = 0;
   bool m_istorepos = false;
   bool m_sticky = false;
+  int m_scrollTop = 0;  // first visible row in scroll mode
   float m_bar_scale = 1.0f;
   HMONITOR m_hMonitor = NULL;
   bool m_redraw_by_monitor_change = false;

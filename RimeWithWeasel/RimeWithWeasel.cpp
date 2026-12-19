@@ -271,8 +271,13 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
   if (m_disabled)
     return FALSE;
   RimeSessionId session_id = to_session_id(ipc_id);
+  const bool scroll_key = _IsScrollKeyPress(keyEvent);
+  const ScrollSnapshot scroll_before =
+      scroll_key ? _ScrollSnapshot(ipc_id) : ScrollSnapshot();
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
+  if (scroll_key)
+    _ScrollAfterKey(ipc_id, scroll_before, !!handled);
   // vim_mode when keydown only
   if (!handled && !(keyEvent.mask & ibus::Modifier::RELEASE_MASK)) {
     bool isVimBackInCommandMode =
@@ -297,6 +302,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Commit composition: ipc_id = " << ipc_id;
   if (m_disabled)
     return;
+  _ResetScroll(ipc_id);
   rime_api->commit_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
@@ -306,6 +312,7 @@ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Clear composition: ipc_id = " << ipc_id;
   if (m_disabled)
     return;
+  _ResetScroll(ipc_id);
   rime_api->clear_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
@@ -340,6 +347,155 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
   DLOG(INFO) << "change page, ipc_id = " << ipc_id
              << (backward ? "backward" : "foreward");
   bool res = rime_api->change_page(to_session_id(ipc_id), backward);
+  // paging forward (wheel, page button) opens the scroll grid
+  SessionStatus& session_status = get_session_status(ipc_id);
+  if (res && !backward && !session_status.scroll_count &&
+      _ScrollEnabled(session_status.style))
+    session_status.scroll_count = _ScrollExpandCount(session_status.style);
+  _Respond(ipc_id, eat);
+  _UpdateUI(ipc_id);
+  return res;
+}
+
+void RimeWithWeaselHandler::_ResetScroll(WeaselSessionId ipc_id) {
+  // do not create bogus entries for unknown sessions
+  auto it = m_session_status_map.find(ipc_id);
+  if (it != m_session_status_map.end())
+    it->second.scroll_count = 0;
+}
+
+bool RimeWithWeaselHandler::_ScrollEnabled(const UIStyle& style) {
+  return style.scroll_mode && style.layout_type == UIStyle::LAYOUT_HORIZONTAL;
+}
+
+// as many candidates as fill one more row than the grid shows
+size_t RimeWithWeaselHandler::_ScrollExpandCount(const UIStyle& style) {
+  return (size_t)(style.scroll_max_rows + 1) * style.scroll_max_columns;
+}
+
+// key presses that may open or close the scroll grid: all but bare modifiers
+// (the client swallows the Tab of Shift+Tab, the Shift release still comes)
+bool RimeWithWeaselHandler::_IsScrollKeyPress(const KeyEvent& keyEvent) {
+  if (keyEvent.mask & ibus::Modifier::RELEASE_MASK)
+    return false;
+  switch (keyEvent.keycode) {
+    case ibus::Shift_L:
+    case ibus::Shift_R:
+    case ibus::Control_L:
+    case ibus::Control_R:
+    case ibus::Alt_L:
+    case ibus::Alt_R:
+    case ibus::Meta_L:
+    case ibus::Meta_R:
+    case ibus::Super_L:
+    case ibus::Super_R:
+    case ibus::Caps_Lock:
+    case ibus::Shift_Lock:
+      return false;
+  }
+  return true;
+}
+
+RimeWithWeaselHandler::ScrollSnapshot RimeWithWeaselHandler::_ScrollSnapshot(
+    WeaselSessionId ipc_id) {
+  ScrollSnapshot snapshot;
+  SessionStatus& session_status = get_session_status(ipc_id);
+  if (!_ScrollEnabled(session_status.style))
+    return snapshot;
+  RIME_STRUCT(RimeContext, ctx);
+  if (!rime_api->get_context(session_status.session_id, &ctx))
+    return snapshot;
+  if (ctx.menu.num_candidates > 0) {
+    const char* input = rime_api->get_input(session_status.session_id);
+    snapshot.valid = true;
+    snapshot.page_no = ctx.menu.page_no;
+    snapshot.input = input ? input : "";
+  }
+  rime_api->free_context(&ctx);
+  return snapshot;
+}
+
+// The scroll grid follows what Rime did with the key, so that whatever keys
+// the schema binds to paging work: a key Rime handled without touching the
+// input keeps the grid open (paging, moving the highlight), paging forward
+// opens it, anything else (typing, committing, deleting) closes it.
+void RimeWithWeaselHandler::_ScrollAfterKey(WeaselSessionId ipc_id,
+                                            const ScrollSnapshot& before,
+                                            bool handled) {
+  SessionStatus& session_status = get_session_status(ipc_id);
+  const size_t was = session_status.scroll_count;
+  session_status.scroll_count = 0;
+  if (!handled || !before.valid)
+    return;
+  const ScrollSnapshot after = _ScrollSnapshot(ipc_id);
+  if (!after.valid || after.input != before.input)
+    return;
+  if (was)
+    session_status.scroll_count = was;
+  else if (after.page_no > before.page_no)
+    session_status.scroll_count = _ScrollExpandCount(session_status.style);
+}
+
+bool RimeWithWeaselHandler::ExpandCandidates(size_t count,
+                                             WeaselSessionId ipc_id,
+                                             EatLine eat) {
+  DLOG(INFO) << "expand candidates, ipc_id = " << ipc_id
+             << ", count = " << count;
+  if (m_disabled)
+    return false;
+  // see HighlightCandidate
+  rime_api->process_key(to_session_id(ipc_id), ibus::VoidSymbol, 0);
+  get_session_status(ipc_id).scroll_count =
+      (std::min)(count, (size_t)SCROLL_MAX_CANDIDATES);
+  _Respond(ipc_id, eat);
+  _UpdateUI(ipc_id);
+  return true;
+}
+
+bool RimeWithWeaselHandler::HighlightCandidate(size_t index,
+                                               WeaselSessionId ipc_id,
+                                               EatLine eat) {
+  DLOG(INFO) << "highlight candidate, ipc_id = " << ipc_id
+             << ", index = " << index;
+  if (m_disabled)
+    return false;
+  RimeSessionId session_id = to_session_id(ipc_id);
+  // librime's ascii_composer toggles ascii_mode when Shift is pressed and
+  // released within 500 ms with no ordinary key in between (it calls
+  // ResetModifierState() on any regular key press). In scroll mode the client
+  // swallows the Tab of Shift+Tab, so without this the Shift release would
+  // switch to English. VoidSymbol is a regular key no processor acts on.
+  rime_api->process_key(session_id, ibus::VoidSymbol, 0);
+  bool res = rime_api->highlight_candidate(session_id, index);
+  _Respond(ipc_id, eat);
+  _UpdateUI(ipc_id);
+  return res;
+}
+
+bool RimeWithWeaselHandler::SelectCandidate(size_t index,
+                                            WeaselSessionId ipc_id,
+                                            EatLine eat) {
+  DLOG(INFO) << "select candidate, ipc_id = " << ipc_id
+             << ", index = " << index;
+  if (m_disabled)
+    return false;
+  RimeSessionId session_id = to_session_id(ipc_id);
+  // see HighlightCandidate
+  rime_api->process_key(session_id, ibus::VoidSymbol, 0);
+  SessionStatus& session_status = get_session_status(ipc_id);
+  const bool expanded = session_status.scroll_count > 0;
+  session_status.scroll_count = 0;
+  bool res = rime_api->select_candidate(session_id, index);
+  // Like macOS, a partial selection keeps the grid open on the candidates for
+  // the rest of the input, from the top.
+  if (res && expanded) {
+    RIME_STRUCT(RimeContext, ctx);
+    if (rime_api->get_context(session_id, &ctx)) {
+      if (ctx.menu.num_candidates > 0)
+        session_status.scroll_count = _ScrollExpandCount(session_status.style);
+      rime_api->free_context(&ctx);
+    }
+  }
   _Respond(ipc_id, eat);
   _UpdateUI(ipc_id);
   return res;
@@ -356,6 +512,7 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
+  _ResetScroll(ipc_id);
   if (m_ui)
     m_ui->Hide();
   m_active_session = 0;
@@ -451,8 +608,58 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
   rime_api->set_option(session_id, "soft_cursor", Bool(!inline_preedit));
 }
 
+// display label of the i-th candidate on a page
+static std::wstring _GetCandidateLabel(const RimeContext& ctx, int i) {
+  if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.select_labels) && ctx.select_labels) {
+    return escape_string(u8tow(ctx.select_labels[i]));
+  } else if (ctx.menu.select_keys &&
+             i < (int)std::strlen(ctx.menu.select_keys)) {
+    return escape_string(std::wstring(1, ctx.menu.select_keys[i]));
+  }
+  return std::to_wstring((i + 1) % 10);
+}
+
 void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
-                                              RimeContext& ctx) {
+                                              RimeContext& ctx,
+                                              RimeSessionId session_id,
+                                              size_t scroll_count) {
+  if (scroll_count > 0) {
+    const int page_size = ctx.menu.page_size;
+    // always cover the current page, so the global highlighted index is in
+    // range even when expanding after paging ahead
+    const size_t page_end = (size_t)(ctx.menu.page_no + 1) * page_size;
+    const size_t want = (std::min)((std::max)(scroll_count, page_end),
+                                   (size_t)SCROLL_MAX_CANDIDATES);
+    RimeCandidateListIterator iter = {0};
+    size_t n = 0;
+    if (rime_api->candidate_list_from_index(session_id, &iter, 0)) {
+      while (n < want && rime_api->candidate_list_next(&iter)) {
+        Text cand(escape_string(u8tow(iter.candidate.text)));
+        Text comment;
+        if (iter.candidate.comment)
+          comment.str = escape_string(u8tow(iter.candidate.comment));
+        cinfo.candies.push_back(std::move(cand));
+        cinfo.comments.push_back(std::move(comment));
+        ++n;
+      }
+      rime_api->candidate_list_end(&iter);
+    }
+    for (int i = 0; i < page_size; ++i)
+      cinfo.labels.push_back(Text(_GetCandidateLabel(ctx, i)));
+    std::wstring keys = L"1234567890";
+    if (ctx.menu.select_keys)
+      keys = u8tow(ctx.menu.select_keys);
+    if ((int)keys.size() > page_size)
+      keys.resize(page_size);
+    cinfo.select_keys = escape_string(keys);
+    cinfo.expanded = true;
+    cinfo.scroll_end = n < want;
+    cinfo.highlighted =
+        ctx.menu.page_no * page_size + ctx.menu.highlighted_candidate_index;
+    cinfo.currentPage = ctx.menu.page_no;
+    cinfo.is_last_page = ctx.menu.is_last_page;
+    return;
+  }
   cinfo.candies.resize(ctx.menu.num_candidates);
   cinfo.comments.resize(ctx.menu.num_candidates);
   cinfo.labels.resize(ctx.menu.num_candidates);
@@ -462,14 +669,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
       cinfo.comments[i].str =
           escape_string(u8tow(ctx.menu.candidates[i].comment));
     }
-    if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.select_labels) && ctx.select_labels) {
-      cinfo.labels[i].str = escape_string(u8tow(ctx.select_labels[i]));
-    } else if (ctx.menu.select_keys) {
-      cinfo.labels[i].str =
-          escape_string(std::wstring(1, ctx.menu.select_keys[i]));
-    } else {
-      cinfo.labels[i].str = std::to_wstring((i + 1) % 10);
-    }
+    cinfo.labels[i].str = _GetCandidateLabel(ctx, i);
   }
   cinfo.highlighted = ctx.menu.highlighted_candidate_index;
   cinfo.currentPage = ctx.menu.page_no;
@@ -621,7 +821,114 @@ void RimeWithWeaselHandler::_LoadSchemaSpecificSettings(
     style.current_half_icon = load_icon(config, "schema/half_icon", NULL);
   }
   // load schema icon end
+  _LoadScrollPageKeys(&config, session_status);
   rime_api->config_close(&config);
+}
+
+// X11 key name (as in key_binder) to KeyEvent; only the keys that make sense
+// as paging keys: printable ASCII and a few navigation keys
+static bool _ParseRimeKey(const std::string& spec, KeyEvent& key) {
+  static const std::map<std::string, UINT> kNamedKeys = {
+      {"space", ' '},
+      {"exclam", '!'},
+      {"quotedbl", '"'},
+      {"numbersign", '#'},
+      {"dollar", '$'},
+      {"percent", '%'},
+      {"ampersand", '&'},
+      {"apostrophe", '\''},
+      {"parenleft", '('},
+      {"parenright", ')'},
+      {"asterisk", '*'},
+      {"plus", '+'},
+      {"comma", ','},
+      {"minus", '-'},
+      {"period", '.'},
+      {"slash", '/'},
+      {"colon", ':'},
+      {"semicolon", ';'},
+      {"less", '<'},
+      {"equal", '='},
+      {"greater", '>'},
+      {"question", '?'},
+      {"at", '@'},
+      {"bracketleft", '['},
+      {"backslash", '\\'},
+      {"bracketright", ']'},
+      {"asciicircum", '^'},
+      {"underscore", '_'},
+      {"grave", '`'},
+      {"braceleft", '{'},
+      {"bar", '|'},
+      {"braceright", '}'},
+      {"asciitilde", '~'},
+      {"Tab", ibus::Tab},
+      {"Up", ibus::Up},
+      {"Down", ibus::Down},
+      {"Left", ibus::Left},
+      {"Right", ibus::Right},
+      {"Prior", ibus::Prior},
+      {"Page_Up", ibus::Page_Up},
+      {"Next", ibus::Next},
+      {"Page_Down", ibus::Page_Down}};
+  static const std::map<std::string, UINT> kModifiers = {
+      {"Shift", ibus::SHIFT_MASK},
+      {"Control", ibus::CONTROL_MASK},
+      {"Alt", ibus::ALT_MASK},
+      {"Super", ibus::SUPER_MASK}};
+  size_t start = 0;
+  UINT mask = 0;
+  for (size_t plus; (plus = spec.find('+', start)) != std::string::npos &&
+                    plus + 1 < spec.size();
+       start = plus + 1) {
+    const auto it = kModifiers.find(spec.substr(start, plus - start));
+    if (it == kModifiers.end())
+      return false;  // Release+ and unknown modifiers
+    mask |= it->second;
+  }
+  const std::string name = spec.substr(start);
+  UINT keycode = 0;
+  if (name.size() == 1 && std::isalnum((unsigned char)name[0])) {
+    keycode = (UINT)name[0];
+  } else {
+    const auto it = kNamedKeys.find(name);
+    if (it == kNamedKeys.end())
+      return false;
+    keycode = it->second;
+  }
+  key = KeyEvent(keycode, mask);
+  return true;
+}
+
+// Keys the schema binds to paging while the menu shows. In scroll mode the
+// client handles them as moving up / down a row of the grid.
+void RimeWithWeaselHandler::_LoadScrollPageKeys(RimeConfig* config,
+                                                SessionStatus& session_status) {
+  session_status.scroll_page_up_keys.clear();
+  session_status.scroll_page_down_keys.clear();
+  const size_t count =
+      rime_api->config_list_size(config, "key_binder/bindings");
+  for (size_t i = 0; i < count; ++i) {
+    const std::string item = "key_binder/bindings/@" + std::to_string(i);
+    const char* when =
+        rime_api->config_get_cstring(config, (item + "/when").c_str());
+    const char* accept =
+        rime_api->config_get_cstring(config, (item + "/accept").c_str());
+    const char* send =
+        rime_api->config_get_cstring(config, (item + "/send").c_str());
+    if (!when || !accept || !send)
+      continue;
+    if (strcmp(when, "has_menu") != 0 && strcmp(when, "paging") != 0)
+      continue;
+    std::vector<unsigned int>* keys = nullptr;
+    if (!strcmp(send, "Page_Up"))
+      keys = &session_status.scroll_page_up_keys;
+    else if (!strcmp(send, "Page_Down"))
+      keys = &session_status.scroll_page_down_keys;
+    KeyEvent key;
+    if (keys && _ParseRimeKey(accept, key))
+      keys->push_back((UINT32)key);
+  }
 }
 
 void RimeWithWeaselHandler::_LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
@@ -799,7 +1106,11 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     bool has_candidates = ctx.menu.num_candidates > 0;
     CandidateInfo cinfo;
     if (has_candidates) {
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id, session_status.scroll_count);
+      if (_ScrollEnabled(session_status.style)) {
+        cinfo.page_up_keys = session_status.scroll_page_up_keys;
+        cinfo.page_down_keys = session_status.scroll_page_down_keys;
+      }
     }
     if (is_composing) {
       const auto& preedit = ctx.composition.preedit;
@@ -865,8 +1176,13 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
                               cinfo.labels.at(i).str.c_str());
               label_w = std::wstring(buf_lbl);
             }
-            std::wstring comment_w =
-                comment_valid ? cinfo.comments.at(i).str : std::wstring();
+            // expanded comments start at global index 0
+            size_t ci = i;
+            if (cinfo.expanded)
+              ci += cinfo.currentPage * ctx.menu.page_size;
+            std::wstring comment_w;
+            if (comment_valid && ci < cinfo.comments.size())
+              comment_w = cinfo.comments[ci].str;
             std::wstring prefix_w = (i != ctx.menu.highlighted_candidate_index)
                                         ? std::wstring()
                                         : mark_text_w;
@@ -1114,6 +1430,22 @@ void RimeWithWeaselHandler::_UpdateShowNotifications(RimeConfig* config,
   }
 }
 
+static void _LoadScrollModeStyle(RimeConfig* config,
+                                 UIStyle& style,
+                                 bool initialize) {
+  _RimeGetBool(config, "style/scroll_mode/enable", initialize,
+               style.scroll_mode);
+  _RimeGetIntStr(config, "style/scroll_mode/unit_width",
+                 style.scroll_unit_width);
+  _RimeGetIntStr(config, "style/scroll_mode/max_columns",
+                 style.scroll_max_columns);
+  _RimeGetIntStr(config, "style/scroll_mode/max_rows", style.scroll_max_rows);
+  // 0: as wide as a label and a two-character word
+  style.scroll_unit_width = (std::max)(style.scroll_unit_width, 0);
+  style.scroll_max_columns = std::clamp(style.scroll_max_columns, 1, 20);
+  style.scroll_max_rows = std::clamp(style.scroll_max_rows, 1, 20);
+}
+
 // Load style parameters from `config` into `style`. When `initialize` is true,
 // unset values are replaced with defaults; otherwise existing values are kept.
 // A non-empty `color_scheme` selects that scheme instead of the active one.
@@ -1192,6 +1524,7 @@ void LoadWeaselUIStyle(RimeConfig* config,
                UIStyle::LAYOUT_HORIZONTAL, UIStyle::LAYOUT_VERTICAL);
   _RimeGetBool(config, "style/paging_on_scroll", initialize,
                style.paging_on_scroll);
+  _LoadScrollModeStyle(config, style, initialize);
   _RimeGetBool(config, "style/click_to_capture", initialize,
                style.click_to_capture, true, false);
   bool fullscreen = false;
@@ -1490,7 +1823,7 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
     }
     if (ctx.menu.num_candidates) {
       CandidateInfo& cinfo(weasel_context.cinfo);
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id, 0);
     }
     rime_api->free_context(&ctx);
   }

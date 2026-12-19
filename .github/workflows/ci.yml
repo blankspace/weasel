@@ -6,6 +6,7 @@ on:
       - '*'
     tags:
       - '[0-9]+.*'
+      - 'scroll-*'
   pull_request:
   workflow_dispatch:
 
@@ -150,6 +151,16 @@ jobs:
             .\xbuild.bat arm64 installer
           }
 
+      - name: Test scroll grid
+        if: matrix.variant == 'msbuild'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build\TestScrollGrid | Out-Null
+          cl /nologo /std:c++17 /EHsc /utf-8 /I include /Fobuild\TestScrollGrid\ /Febuild\TestScrollGrid\TestScrollGrid.exe test\TestScrollGrid\TestScrollGrid.cpp WeaselUI\ScrollGrid.cpp
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\TestScrollGrid\TestScrollGrid.exe
+
       - name: Test language profile helper
         if: matrix.variant == 'msbuild'
         shell: powershell
@@ -180,9 +191,11 @@ jobs:
             .\output\archives\weasel*.exe
             .\output\archives\debug_symbols.7z
 
-      # Release-only steps: nightly prerelease on master pushes, stable release on version tags
+      # Release-only steps: nightly prerelease on master pushes, stable release
+      # on upstream version tags (notes from CHANGELOG.md), fork release on
+      # scroll-* tags (generated notes)
       - name: Extract changelog
-        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/scroll-') && matrix.variant == 'msbuild' }}
         shell: pwsh
         run: .\extract_changelog.ps1
 
@@ -202,10 +215,20 @@ jobs:
             ./output/archives/debug_symbols.7z
 
       - name: Release (stable)
-        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/scroll-') && matrix.variant == 'msbuild' }}
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ./output/archives/weasel*.exe
             ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md
+
+      - name: Release (fork)
+        if: ${{ startsWith(github.ref, 'refs/tags/scroll-') && matrix.variant == 'msbuild' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            ./output/archives/weasel*.exe
+            ./output/archives/debug_symbols.7z

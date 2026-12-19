@@ -65,6 +65,7 @@ end
 if is_mode("debug") then
   includes("test/TestWeaselIPC")
   includes("test/TestResponseParser")
+  includes("test/TestScrollGrid")
 else
   add_cxflags("/GL")
   add_ldflags("/LTCG /INCREMENTAL:NO", {force = true})

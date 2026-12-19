@@ -12,6 +12,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
                                 &_cand->style());
 
   bool ok = m_client.GetResponseData(std::ref(parser));
+  _ScrollSetContext(ok ? *context : weasel::Context());
 
   _UpdateLanguageBar(_status);
 

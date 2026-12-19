@@ -52,21 +52,33 @@ void UI::UpdateInputPosition(RECT const& rc) {
     pimpl_->panel.MoveTo(rc);
   }
 }
+static void AbbreviateCandidates(Context& ctx, const UIStyle& style) {
+  if (style.candidate_abbreviate_length <= 0)
+    return;
+  for (auto& c : ctx.cinfo.candies) {
+    if (c.str.length() > (size_t)style.candidate_abbreviate_length) {
+      c.str = c.str.substr(0, (size_t)style.candidate_abbreviate_length - 1) +
+              L"..." + c.str.substr(c.str.length() - 1);
+    }
+  }
+}
 void UI::Update(const Context& ctx, const Status& status) {
   if (ctx_ == ctx && status_ == status)
     return;
   ctx_ = ctx;
   status_ = status;
-  if (style_.candidate_abbreviate_length > 0) {
-    for (auto& c : ctx_.cinfo.candies) {
-      if (c.str.length() > (size_t)style_.candidate_abbreviate_length) {
-        c.str =
-            c.str.substr(0, (size_t)style_.candidate_abbreviate_length - 1) +
-            L"..." + c.str.substr(c.str.length() - 1);
-      }
-    }
-  }
+  AbbreviateCandidates(ctx_, style_);
   Refresh();
+}
+bool UI::BuildScrollGrid(const Context& ctx, ScrollGrid& grid) {
+  if (!pimpl_ || !pimpl_->panel.IsWindow()) {
+    grid.Clear();
+    return false;
+  }
+  // measure what the panel will draw
+  Context shown = ctx;
+  AbbreviateCandidates(shown, style_);
+  return pimpl_->panel.BuildScrollGrid(shown, grid);
 }
 void UI::Refresh() {
   if (pimpl_) {

@@ -68,36 +68,41 @@ struct Text {
   std::vector<TextAttribute> attributes;
 };
 
+// max candidates the server ever sends in expanded (scroll) mode
+constexpr int SCROLL_MAX_CANDIDATES = 200;
+
 struct CandidateInfo {
   CandidateInfo() {
     currentPage = 0;
     totalPages = 0;
     highlighted = 0;
     is_last_page = false;
+    expanded = false;
+    scroll_end = false;
   }
   void clear() {
     currentPage = 0;
     totalPages = 0;
     highlighted = 0;
     is_last_page = false;
+    expanded = false;
+    scroll_end = false;
     candies.clear();
     comments.clear();
     labels.clear();
+    select_keys.clear();
+    page_up_keys.clear();
+    page_down_keys.clear();
   }
   bool empty() const { return candies.empty(); }
-  bool operator==(const CandidateInfo& ci) const {
-    if (currentPage != ci.currentPage || totalPages != ci.totalPages ||
-        highlighted != ci.highlighted || is_last_page != ci.is_last_page ||
-        notequal(candies, ci.candies) || notequal(comments, ci.comments) ||
-        notequal(labels, ci.labels))
-      return false;
-    return true;
-  }
+  bool operator==(const CandidateInfo& ci) const { return !operator!=(ci); }
   bool operator!=(const CandidateInfo& ci) const {
     if (currentPage != ci.currentPage || totalPages != ci.totalPages ||
         highlighted != ci.highlighted || is_last_page != ci.is_last_page ||
-        notequal(candies, ci.candies) || notequal(comments, ci.comments) ||
-        notequal(labels, ci.labels))
+        expanded != ci.expanded || scroll_end != ci.scroll_end ||
+        select_keys != ci.select_keys || page_up_keys != ci.page_up_keys ||
+        page_down_keys != ci.page_down_keys || notequal(candies, ci.candies) ||
+        notequal(comments, ci.comments) || notequal(labels, ci.labels))
       return true;
     return false;
   }
@@ -118,6 +123,15 @@ struct CandidateInfo {
   std::vector<Text> candies;
   std::vector<Text> comments;
   std::vector<Text> labels;
+  // expanded (scroll) mode: candies start at global index 0, highlighted is a
+  // global index, labels/select_keys describe one page
+  bool expanded;
+  bool scroll_end;
+  std::wstring select_keys;
+  // scroll mode: the schema's paging keys (KeyEvent values), which browse the
+  // grid by row instead of paging
+  std::vector<unsigned int> page_up_keys;
+  std::vector<unsigned int> page_down_keys;
 };
 
 struct Context {
@@ -295,6 +309,11 @@ struct UIStyle {
   int client_caps;
   int baseline;
   int linespacing;
+  // scroll mode
+  bool scroll_mode;
+  int scroll_unit_width;
+  int scroll_max_columns;
+  int scroll_max_rows;
 
   UIStyle()
       : font_face(),
@@ -366,7 +385,11 @@ struct UIStyle {
         nextpage_color(0),
         baseline(0),
         linespacing(0),
-        client_caps(0) {}
+        client_caps(0),
+        scroll_mode(false),
+        scroll_unit_width(0),
+        scroll_max_columns(6),
+        scroll_max_rows(6) {}
   bool operator!=(const UIStyle& st) {
     return (
         align_type != st.align_type || antialias_mode != st.antialias_mode ||
@@ -426,7 +449,11 @@ struct UIStyle {
         hilited_comment_text_color != st.hilited_comment_text_color ||
         hilited_mark_color != st.hilited_mark_color ||
         prevpage_color != st.prevpage_color ||
-        nextpage_color != st.nextpage_color || client_caps != st.client_caps);
+        nextpage_color != st.nextpage_color || client_caps != st.client_caps ||
+        scroll_mode != st.scroll_mode ||
+        scroll_unit_width != st.scroll_unit_width ||
+        scroll_max_columns != st.scroll_max_columns ||
+        scroll_max_rows != st.scroll_max_rows);
   }
 };
 }  // namespace weasel
@@ -507,6 +534,11 @@ void serialize(Archive& ar, weasel::UIStyle& s, const unsigned int version) {
   ar & s.client_caps;
   ar & s.baseline;
   ar & s.linespacing;
+  // scroll mode
+  ar & s.scroll_mode;
+  ar & s.scroll_unit_width;
+  ar & s.scroll_max_columns;
+  ar & s.scroll_max_rows;
 }
 
 template <typename Archive>
@@ -520,6 +552,11 @@ void serialize(Archive& ar,
   ar & s.candies;
   ar & s.comments;
   ar & s.labels;
+  ar & s.expanded;
+  ar & s.scroll_end;
+  ar & s.select_keys;
+  ar & s.page_up_keys;
+  ar & s.page_down_keys;
 }
 template <typename Archive>
 void serialize(Archive& ar, weasel::Text& s, const unsigned int version) {
